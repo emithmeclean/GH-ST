@@ -1,0 +1,5 @@
+{
+  "name": "GlobalConnect",
+  "description": "A free, ad-free dating app with AI-powered face verification for global cultural exchange.",
+  "requestFramePermissions": ["geolocation", "camera"]
+}

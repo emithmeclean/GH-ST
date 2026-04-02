@@ -1,0 +1,134 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Fields: uid, displayName, photoURL, bio, gender, interestedIn, age, location, languages, interests, isVerified, createdAt, preferredLanguage
+    //
+    // Collection: matches
+    // Fields: users (array), createdAt, lastMessageAt
+    //
+    // Collection: matches/{matchId}/messages
+    // Fields: matchId, senderId, text, createdAt
+    //
+    // Collection: swipes
+    // Fields: fromUid, toUid, type, createdAt
+    //
+    // Collection: posts
+    // Fields: authorId, authorName, authorPhoto, content, imageUrl, likes (array), createdAt
+    //
+    // Collection: stories
+    // Fields: authorId, authorName, authorPhoto, imageUrl, expiresAt, createdAt
+    //
+    // Collection: reels
+    // Fields: authorId, authorName, authorPhoto, videoUrl, caption, likes (array), createdAt
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+          (request.auth.token.email == "meclean149@gmail.com" && request.auth.token.email_verified == true));
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'age', 'gender', 'interestedIn']) &&
+             data.uid is string &&
+             data.displayName is string &&
+             data.age is int && data.age >= 18 &&
+             data.gender in ['male', 'female', 'other'] &&
+             data.interestedIn is list;
+    }
+
+    function isValidPost(data) {
+      return data.keys().hasAll(['authorId', 'authorName', 'content', 'createdAt']) &&
+             data.authorId == request.auth.uid &&
+             data.content is string && data.content.size() <= 1000;
+    }
+
+    function isValidStory(data) {
+      return data.keys().hasAll(['authorId', 'authorName', 'imageUrl', 'expiresAt', 'createdAt']) &&
+             data.authorId == request.auth.uid &&
+             data.imageUrl is string;
+    }
+
+    function isValidReel(data) {
+      return data.keys().hasAll(['authorId', 'authorName', 'videoUrl', 'createdAt']) &&
+             data.authorId == request.auth.uid &&
+             data.videoUrl is string;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isOwner(userId) && isValidUser(request.resource.data);
+      allow update: if isOwner(userId) && isValidUser(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /swipes/{swipeId} {
+      allow read: if isAuthenticated() && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+      allow create: if isAuthenticated() && request.resource.data.fromUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /matches/{matchId} {
+      allow read: if isAuthenticated() && request.auth.uid in resource.data.users;
+      allow create: if isAuthenticated() && request.auth.uid in request.resource.data.users;
+      allow update: if isAuthenticated() && request.auth.uid in resource.data.users;
+      allow delete: if isAdmin();
+
+      match /messages/{messageId} {
+        allow read: if isAuthenticated() && request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.users;
+        allow create: if isAuthenticated() && 
+                      request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.users &&
+                      request.resource.data.senderId == request.auth.uid;
+        allow update, delete: if false;
+      }
+    }
+
+    match /posts/{postId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidPost(request.resource.data);
+      allow update: if isAuthenticated() && (
+        (request.resource.data.authorId == request.auth.uid && isValidPost(request.resource.data)) ||
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes']))
+      );
+      allow delete: if isAuthenticated() && (resource.data.authorId == request.auth.uid || isAdmin());
+    }
+
+    match /stories/{storyId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidStory(request.resource.data);
+      allow update: if false;
+      allow delete: if isAuthenticated() && (resource.data.authorId == request.auth.uid || isAdmin());
+    }
+
+    match /reels/{reelId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidReel(request.resource.data);
+      allow update: if isAuthenticated() && (
+        (request.resource.data.authorId == request.auth.uid && isValidReel(request.resource.data)) ||
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes']))
+      );
+      allow delete: if isAuthenticated() && (resource.data.authorId == request.auth.uid || isAdmin());
+    }
+  }
+}
